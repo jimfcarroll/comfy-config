@@ -1,0 +1,20 @@
+services:
+  comfyui:
+    build: .
+    ports:
+      - "127.0.0.1:8188:8188"
+    volumes:
+      - /models/models:/archive:ro
+      - ./extra_model_paths.yaml:/app/ComfyUI/extra_model_paths.yaml:ro
+      - ./data/input:/app/ComfyUI/input
+      - ./data/output:/app/ComfyUI/output
+      - ./data/user:/app/ComfyUI/user
+      - ./entrypoint.sh:/entrypoint.sh:ro
+      - ./custom_nodes:/app/ComfyUI/custom_nodes
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

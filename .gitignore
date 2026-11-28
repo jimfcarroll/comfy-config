@@ -1,0 +1,9 @@
+devcontainer-state/
+
+.venv/
+custom_nodes/
+data/
+*.tmp
+
+.devcontainer/
+.claude/
