@@ -23,6 +23,13 @@ hf auth whoami >/dev/null 2>&1 || hf auth login          # needed for gated repo
 # =============================================================================
 # some constants
 # =============================================================================
+# run a command as root: directly if already root, otherwise via sudo
+SUDO() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
+
+# owner for files we create: the invoking user (the real user if run via sudo)
+RUN_USER="${SUDO_USER:-$(id -un)}"
+RUN_GROUP="$(id -gn "$RUN_USER")"
+
 source "$SCRIPTDIR"/.env
 COMFY_ROOT="$SCRIPTDIR"
 COMFY_MODELS="$MODELS_ROOT/ComfyUI/models"
@@ -76,7 +83,7 @@ repo() {  # repo <git-url>; clones only if missing
 # prep for the download
 # =============================================================================
 
-sudo chown -R jim:jim "$COMFY_ROOT"/data
+SUDO chown -R $RUN_USER:$RUN_GROUP "$COMFY_ROOT"/data
 
 # =============================================================================
 # main model download
