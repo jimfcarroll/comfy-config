@@ -4,11 +4,13 @@ services:
     ports:
       - "127.0.0.1:8188:8188"
     volumes:
-      - /models/models:/archive:ro
+      - ${MODELS_ROOT:-/models/models}:/archive:ro
+      - ${MODELS_ROOT:-/models/models}/ComfyUI/models/FlashVSR-v1.1:/app/ComfyUI/models/FlashVSR-v1.1:ro
       - ./extra_model_paths.yaml:/app/ComfyUI/extra_model_paths.yaml:ro
       - ./data/input:/app/ComfyUI/input
       - ./data/output:/app/ComfyUI/output
       - ./data/user:/app/ComfyUI/user
+      - ./data/uv-cache:/root/.cache/uv
       - ./entrypoint.sh:/entrypoint.sh:ro
       - ./custom_nodes:/app/ComfyUI/custom_nodes
     deploy:

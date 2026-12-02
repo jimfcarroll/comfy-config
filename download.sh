@@ -23,17 +23,17 @@ hf auth whoami >/dev/null 2>&1 || hf auth login          # needed for gated repo
 # =============================================================================
 # some constants
 # =============================================================================
+source "$SCRIPTDIR"/.env
 COMFY_ROOT="$SCRIPTDIR"
-MODELS_ROOT=/models/models
-
 COMFY_MODELS="$MODELS_ROOT/ComfyUI/models"
 COMFY_NODES="$COMFY_ROOT/custom_nodes"
 COMFY_WORKFLOW="$COMFY_ROOT/data/user/default/workflows"
+SRC="$MODELS_ROOT/src"
 
 # =============================================================================
 # some functions
 # =============================================================================
-dl() { hf download "$@" || echo "FAILED: $*" >&2; }
+dl() { hf download "$@"; }
 
 workflow() {  # workflow <url> <filename>; downloads if missing
   local f="$COMFY_WORKFLOW/$2"
@@ -43,6 +43,7 @@ workflow() {  # workflow <url> <filename>; downloads if missing
     else
       echo "FAILED: $2" >&2
       rm -f "$f"
+      return 1
     fi
   fi
 }
@@ -50,10 +51,25 @@ workflow() {  # workflow <url> <filename>; downloads if missing
 node() {  # node <git-url> [commit]; clones only if missing
   local d="$COMFY_NODES/$(basename "$1" .git)"
   if [ ! -d "$d/.git" ]; then
-      git clone "$1" "$d" || { echo "FAILED: $1" >&2; return 0; }
+      git clone "$1" "$d"
       touch "$d"/updated
   fi
   if [ -n "${2:-}" ]; then git -C "$d" checkout -q "$2"; fi
+}
+
+gguf() {  # gguf <repo> <pattern>...
+  local repo="$1"; shift
+  local inc=(); for p in "$@"; do inc+=(--include "$p"); done
+  dl "$repo" "${inc[@]}" --local-dir "$MODELS_ROOT/$repo"
+  if [ -z "$(find "$MODELS_ROOT/$repo" -name '*.gguf' -print -quit)" ]; then
+    echo "NO FILES MATCHED: $repo $*" >&2
+    return 1
+  fi
+}
+
+repo() {  # repo <git-url>; clones only if missing
+  local d="$SRC/$(basename "$1" .git)"
+  [ -d "$d/.git" ] || git clone "$1" "$d"
 }
 
 # =============================================================================
@@ -181,6 +197,34 @@ dl Comfy-Org/z_image_turbo \
   split_files/vae/ae.safetensors \
   --local-dir "$MODELS_ROOT/Comfy-Org/z_image_turbo"
 
+dl lightx2v/Minimax-h3-Turbo minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors --local-dir "$COMFY_MODELS/loras"
+
+# --- Video upscalers ---
+# SeedVR2: native ComfyUI nodes, no node pack needed
+dl Comfy-Org/SeedVR2 \
+  diffusion_models/seedvr2_3b_int8_convrot.safetensors \
+  diffusion_models/seedvr2_7b_int8_convrot.safetensors \
+  vae/seedvr2_ema_vae_fp16.safetensors \
+  --local-dir "$COMFY_MODELS"
+
+# optional larger variants, same repo and folder:
+dl Comfy-Org/SeedVR2 diffusion_models/seedvr2_7b_fp16.safetensors diffusion_models/seedvr2_7b_sharp_fp16.safetensors --local-dir "$COMFY_MODELS"
+
+# FlashVSR v1.1 weights (whole repo)
+dl JunhaoZhuang/FlashVSR-v1.1 --local-dir "$COMFY_MODELS/FlashVSR-v1.1"
+
+# --- MiniMax H3 Image: larger variants ---
+# full-precision diffusion model (40.2 GB)
+dl Comfy-Org/MiniMax-H3-Image \
+  diffusion_models/minimax_h3_image_pruned_bf16.safetensors \
+  --local-dir "$COMFY_MODELS"
+
+# optional: full-precision text encoder, shared with H3 video
+dl Comfy-Org/MiniMax-H3 text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors --local-dir "$COMFY_MODELS"
+
+# optional: official 27B prompt enhancer (17.3 GB), only used when enable_PE is on
+dl Comfy-Org/MiniMax-H3-Image text_encoders/qwen3.8_27b_minimax_h3_image_pe_w4a8_gptq.safetensors --local-dir "$COMFY_MODELS"
+
 # =============================================================================
 # Workflows -> ComfyUI's saved-workflows folder (mounted as data/user)
 # =============================================================================
@@ -195,3 +239,45 @@ workflow "https://raw.githubusercontent.com/Lightricks/ComfyUI-LTXVideo/master/e
 mkdir -p "$COMFY_NODES"
 
 node https://github.com/Lightricks/ComfyUI-LTXVideo.git
+node https://github.com/lihaoyun6/ComfyUI-FlashVSR_Ultra_Fast.git
+node https://github.com/Comfy-Org/ComfyUI_Nvidia_VFX_Nodes.git
+
+# =============================================================================
+# LLMs for llama.cpp (GGUF) and retrieval
+# =============================================================================
+# --- Chat / general
+gguf unsloth/Qwen3.8-27B-GGUF          "*UD-Q6_K_XL*" "*UD-Q4_K_M*" "mmproj*"
+gguf unsloth/Qwen3.6-35B-A3B-GGUF      "*Q4_K_M*" "mmproj*"
+gguf unsloth/gemma-4-31b-it-GGUF       "*Q5_K_M*" "mmproj*"
+gguf unsloth/gpt-oss-120b-GGUF         "gpt-oss-120b-F16.gguf"
+
+# --- Coding
+gguf unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF        "*Q5_K_M*"
+gguf unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF  "*Q6_K*"
+
+# --- Small / fast
+gguf unsloth/gpt-oss-20b-GGUF          "*F16*"
+gguf unsloth/gemma-4-12b-it-GGUF       "*Q6_K*" "mmproj*"
+
+# --- Embeddings and rerankers (small; whole repos)
+for r in Qwen/Qwen3-Embedding-0.6B Qwen/Qwen3-Embedding-4B \
+         Qwen/Qwen3-Reranker-0.6B  Qwen/Qwen3-Reranker-4B \
+         BAAI/bge-m3 BAAI/bge-reranker-v2-m3; do
+  dl "$r" --local-dir "$MODELS_ROOT/$r"
+done
+
+# --- Documents / OCR, speech baseline
+dl zai-org/GLM-OCR                 --local-dir "$MODELS_ROOT/zai-org/GLM-OCR"
+dl openai/whisper-large-v3-turbo   --local-dir "$MODELS_ROOT/openai/whisper-large-v3-turbo"
+
+# --- Embeddings as GGUF, for llama.cpp's server
+gguf Qwen/Qwen3-Embedding-0.6B-GGUF  "*Q8_0*"
+gguf Qwen/Qwen3-Embedding-4B-GGUF    "*Q8_0*"
+
+# =============================================================================
+# Runtimes (source)
+# =============================================================================
+mkdir -p "$SRC"
+
+repo https://github.com/ggml-org/llama.cpp.git
+repo https://github.com/ikawrakow/ik_llama.cpp.git
